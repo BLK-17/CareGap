@@ -1,0 +1,22 @@
+CareGap - updated login design
+
+Login-preview.jpg shows the actual browser preview.
+
+To view the login page:
+1. Install Node.js (Node 24 recommended).
+2. Open a terminal inside the frontend folder.
+3. Run: npm ci
+4. Run: npm run dev
+5. Open http://127.0.0.1:5173
+
+For working sign-in and task management, the Java backend and PostgreSQL
+must also be configured. Follow README.md in the project root.
+Requirements: Java 25, Node.js 24, Docker Compose.
+Set your own local database and administrator credentials in .env.
+
+Verification: frontend production build passed. The login design was checked
+in the browser. Backend sign-in was not verified because the backend could
+not start in the original environment (invalid JAVA_HOME).
+
+This ZIP contains project source and a dependency lockfile.
+Installed dependencies, Git history and local credentials are excluded.
