@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
 import Login from './Login.jsx';
@@ -64,6 +63,64 @@ function formatStatus(status) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+// Crisp Lucide-style SVG Icons
+const IconDashboard = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect width="7" height="9" x="3" y="3" rx="1" />
+    <rect width="7" height="5" x="14" y="3" rx="1" />
+    <rect width="7" height="9" x="14" y="12" rx="1" />
+    <rect width="7" height="5" x="3" y="16" rx="1" />
+  </svg>
+);
+
+const IconTasks = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m9 11 3 3L22 4" />
+    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+  </svg>
+);
+
+const IconReferrals = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    <polyline points="15 3 21 3 21 9" />
+    <line x1="10" y1="14" x2="21" y2="3" />
+  </svg>
+);
+
+const IconStaff = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </svg>
+);
+
+const IconRefresh = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+    <path d="M16 21h5v-5" />
+  </svg>
+);
+
+const IconPlus = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </svg>
+);
+
+const IconLogout = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <polyline points="16 17 21 12 16 7" />
+    <line x1="21" y1="12" x2="9" y2="12" />
+  </svg>
+);
+
 function App() {
   // Authentication
   const [staff, setStaff] = useState(null);
@@ -96,9 +153,30 @@ function App() {
   const [staffSaving, setStaffSaving] = useState(false);
   const [staffForm, setStaffForm] = useState({ ...EMPTY_STAFF_FORM });
 
+  // Helper to extract clean error message
+  async function parseErrorMessage(response, defaultMsg) {
+    try {
+      const text = await response.text();
+      try {
+        const json = JSON.parse(text);
+        if (json.error) return json.error;
+        if (json.message) return json.message;
+      } catch {
+        if (text && text.length < 150 && !text.includes('<')) {
+          return text;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaultMsg;
+  }
+
   // Load tasks from the authenticated API.
   const loadTasks = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoading(true);
+    if (showLoading) {
+      setLoading(true);
+    }
     setError('');
 
     try {
@@ -106,29 +184,24 @@ function App() {
         credentials: 'include',
       });
 
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(
-          'Your session is unavailable or you do not have permission to view tasks.'
-        );
-      }
-
       if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`);
+        const msg = await parseErrorMessage(response, `Failed to load tasks (${response.status})`);
+        throw new Error(msg);
       }
 
       const data = await response.json();
       setTasks(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message || 'Unable to load tasks.');
+      setError(err.message || 'Unable to connect to the server.');
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  // Load staff accounts. Backend authorization remains authoritative.
+  // Load staff records (Admin only).
   const loadStaffMembers = useCallback(async () => {
-    if (staff?.role !== 'ADMIN') return;
-
     setStaffLoading(true);
     setError('');
 
@@ -138,76 +211,55 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error(
-          response.status === 403
-            ? 'Only administrators can manage staff accounts.'
-            : `Unable to load staff accounts (${response.status}).`
-        );
+        const msg = await parseErrorMessage(response, `Failed to load staff list (${response.status})`);
+        throw new Error(msg);
       }
 
       const data = await response.json();
-
-      // Supports a normal JSON array and PowerShell-style wrapped arrays.
-      const members = Array.isArray(data)
-        ? data
-        : Array.isArray(data.value)
-          ? data.value
-          : [];
-
-      setStaffMembers(members);
+      setStaffMembers(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message || 'Unable to load staff accounts.');
+      setError(err.message || 'Unable to load staff members.');
     } finally {
       setStaffLoading(false);
     }
-  }, [staff]);
+  }, []);
 
-  // Restore the existing server-side session on startup.
+  // Check current session on mount.
   useEffect(() => {
-    let cancelled = false;
-
     async function checkSession() {
       try {
         const response = await fetch('/api/auth/me', {
           credentials: 'include',
         });
 
-        if (!response.ok) {
-          if (!cancelled) setStaff(null);
-          return;
+        if (response.ok) {
+          const data = await response.json();
+          if (data && data.staff) {
+            setStaff(data.staff);
+          }
         }
-
-        const data = await response.json();
-
-        if (!cancelled) setStaff(data.staff);
       } catch {
-        if (!cancelled) {
-          setStaff(null);
-          setLoginError(
-            'Cannot connect to CareGap. Check that the backend is running.'
-          );
-        }
+        // Not logged in or network error.
       } finally {
-        if (!cancelled) setAuthChecking(false);
+        setAuthChecking(false);
       }
     }
 
     checkSession();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   // Load tasks after authentication.
   useEffect(() => {
     if (staff) {
+      if (staff.role === 'REFERRAL_STAFF' && activePage === 'tasks') {
+        setActivePage('dashboard');
+      }
       loadTasks();
     } else if (!authChecking) {
       setTasks([]);
       setLoading(false);
     }
-  }, [staff, authChecking, loadTasks]);
+  }, [staff, authChecking, loadTasks, activePage]);
 
   // Load staff records when an administrator opens staff management.
   useEffect(() => {
@@ -216,15 +268,11 @@ function App() {
     }
   }, [staff, activePage, loadStaffMembers]);
 
-  // Sign in.
-
-
   async function handleLogin(email, password) {
     setLoginLoading(true);
     setLoginError('');
 
     try {
-      // Step 1: Fetch a CSRF token.
       const csrfResponse = await fetch('/api/auth/csrf', {
         credentials: 'include',
       });
@@ -237,7 +285,6 @@ function App() {
 
       const csrfData = await csrfResponse.json();
 
-      // Step 2: Send the token with login.
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         credentials: 'include',
@@ -288,8 +335,6 @@ function App() {
     }
   }
 
-
-
   // Today's local date, formatted as YYYY-MM-DD.
   const now = new Date();
   const today = [
@@ -304,33 +349,41 @@ function App() {
       (task) => task.status !== 'CANCELLED'
     );
 
+    const relevantTasks = staff?.role === 'REFERRAL_STAFF'
+      ? activeTasks.filter(t => t.referralRequired)
+      : activeTasks;
+
     return {
-      Pending: tasks.filter(
+      Pending: relevantTasks.filter(
         (task) => task.status === 'PENDING'
       ).length,
 
-      'In Progress': tasks.filter(
+      'In Progress': relevantTasks.filter(
         (task) => task.status === 'IN_PROGRESS'
       ).length,
 
-      Completed: tasks.filter(
+      Completed: relevantTasks.filter(
         (task) => task.status === 'COMPLETED'
       ).length,
 
-      Overdue: activeTasks.filter(
+      Overdue: relevantTasks.filter(
         (task) =>
           task.status !== 'COMPLETED' &&
           task.dueDate &&
           task.dueDate < today
       ).length,
     };
-  }, [tasks, today]);
+  }, [tasks, today, staff]);
 
   // Search and filters for tasks.
   const filteredTasks = useMemo(() => {
     const query = search.trim().toLowerCase();
 
     return tasks.filter((task) => {
+      if (staff?.role === 'REFERRAL_STAFF' && !task.referralRequired) {
+        return false;
+      }
+
       const matchesSearch = [
         task.patientReference,
         task.taskTitle,
@@ -373,6 +426,7 @@ function App() {
     cardFilter,
     activePage,
     today,
+    staff,
   ]);
 
   // Create a staff account through the protected backend API.
@@ -406,13 +460,12 @@ function App() {
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-
       if (!response.ok) {
-        throw new Error(
-          data.error || `Staff creation failed (${response.status}).`
-        );
+        const msg = await parseErrorMessage(response, 'Staff account registration failed.');
+        throw new Error(msg);
       }
+
+      const data = await response.json().catch(() => ({}));
 
       setStaffForm({ ...EMPTY_STAFF_FORM });
       setNotice(
@@ -428,6 +481,9 @@ function App() {
   }
 
   function navigateTo(page) {
+    if (staff?.role === 'REFERRAL_STAFF' && page === 'tasks') {
+      return;
+    }
     setActivePage(page);
     setCardFilter('ALL');
     setStatusFilter('ALL');
@@ -447,6 +503,11 @@ function App() {
   }
 
   function openEditForm(task) {
+    if (staff?.role === 'REFERRAL_STAFF' && !task.referralRequired) {
+      setError('Referral staff can only update tasks where referral is required.');
+      return;
+    }
+
     setEditingId(task.id);
 
     setForm({
@@ -486,13 +547,19 @@ function App() {
     setError('');
     setNotice('');
 
-    const payload = {
-      ...form,
-      patientReference: form.patientReference.trim(),
-      taskTitle: form.taskTitle.trim(),
-      description: form.description.trim(),
-      dueDate: form.dueDate || null,
-    };
+    const payload = editingId !== null && staff?.role === 'SCHEDULER'
+      ? {
+          status: form.status,
+          dueDate: form.dueDate || null,
+          description: form.description.trim(),
+        }
+      : {
+          ...form,
+          patientReference: form.patientReference.trim(),
+          taskTitle: form.taskTitle.trim(),
+          description: form.description.trim(),
+          dueDate: form.dueDate || null,
+        };
 
     try {
       const csrfToken = await getCsrfToken();
@@ -511,10 +578,8 @@ function App() {
       );
 
       if (!response.ok) {
-        const message = await response.text();
-        throw new Error(
-          message || `Request failed (${response.status})`
-        );
+        const msg = await parseErrorMessage(response, 'Failed to save task updates.');
+        throw new Error(msg);
       }
 
       const wasEditing = editingId !== null;
@@ -558,10 +623,8 @@ function App() {
       });
 
       if (!response.ok) {
-        const message = await response.text();
-        throw new Error(
-          message || `Request failed (${response.status})`
-        );
+        const msg = await parseErrorMessage(response, 'Failed to delete task.');
+        throw new Error(msg);
       }
 
       setNotice('Task deleted successfully.');
@@ -593,14 +656,12 @@ function App() {
         },
       });
 
-      const data = await response.json().catch(() => ({}));
-
       if (!response.ok) {
-        throw new Error(
-          data.error || `Staff removal failed (${response.status}).`
-        );
+        const msg = await parseErrorMessage(response, 'Failed to remove staff account.');
+        throw new Error(msg);
       }
 
+      const data = await response.json().catch(() => ({}));
       setNotice(data.message || 'Staff account removed successfully.');
       await loadStaffMembers();
     } catch (err) {
@@ -625,9 +686,7 @@ function App() {
       });
 
       if (!response.ok) {
-        setError(
-          `Logout failed (${response.status}). Please try again.`
-        );
+        setError('Logout failed. Please try again.');
         return;
       }
 
@@ -664,6 +723,10 @@ function App() {
   }
 
   const isAdmin = staff.role === 'ADMIN';
+  const isScheduler = staff.role === 'SCHEDULER';
+  const isReferralStaff = staff.role === 'REFERRAL_STAFF';
+  const canAddTask = ['ADMIN', 'DOCTOR', 'COORDINATOR'].includes(staff.role);
+  const canDeleteTask = isAdmin;
 
   const pageTitle = {
     dashboard: 'Dashboard',
@@ -682,59 +745,58 @@ function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <h2>♥ CareGap</h2>
+        <div className="sidebar-brand">
+          <span className="brand-badge" aria-hidden="true">✦</span>
+          <h2>CareGap</h2>
+        </div>
         <p className="sidebar-subtitle">CARE COORDINATION</p>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
           <button
             type="button"
-            className={`nav ${activePage === 'dashboard' ? 'active' : ''}`}
+            className={`nav-link ${activePage === 'dashboard' ? 'active' : ''}`}
             onClick={() => navigateTo('dashboard')}
           >
-            <span>▦</span> Dashboard
+            <IconDashboard /> Dashboard
           </button>
+
+          {!isReferralStaff && (
+            <button
+              type="button"
+              className={`nav-link ${activePage === 'tasks' ? 'active' : ''}`}
+              onClick={() => navigateTo('tasks')}
+            >
+              <IconTasks /> Follow-up Tasks
+            </button>
+          )}
 
           <button
             type="button"
-            className={`nav ${activePage === 'tasks' ? 'active' : ''}`}
-            onClick={() => navigateTo('tasks')}
-          >
-            <span>☷</span> Follow-up Tasks
-          </button>
-
-          <button
-            type="button"
-            className={`nav ${activePage === 'referrals' ? 'active' : ''}`}
+            className={`nav-link ${activePage === 'referrals' ? 'active' : ''}`}
             onClick={() => navigateTo('referrals')}
           >
-            <span>↗</span> Referrals
+            <IconReferrals /> Referrals
           </button>
 
           {isAdmin && (
             <button
               type="button"
-              className={`nav ${activePage === 'staff' ? 'active' : ''}`}
+              className={`nav-link ${activePage === 'staff' ? 'active' : ''}`}
               onClick={() => navigateTo('staff')}
             >
-              <span>♙</span> Staff Management
+              <IconStaff /> Staff Management
             </button>
           )}
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="sidebar-note">
-            <span className="connection-dot" />
-            API connection
-          </div>
-
-          <div className="sidebar-user">
+          <div className="sidebar-user-card">
             <div className="user-avatar">
               {(staff.fullName || 'U').charAt(0).toUpperCase()}
             </div>
-
-            <div className="user-details">
+            <div className="user-info">
               <strong>{staff.fullName}</strong>
-              <span>{formatStatus(staff.role)}</span>
+              <span className="user-role-badge">{formatStatus(staff.role)}</span>
             </div>
           </div>
 
@@ -743,7 +805,7 @@ function App() {
             className="logout-btn"
             onClick={handleLogout}
           >
-            ↪ Sign out
+            <IconLogout /> Sign out
           </button>
         </div>
       </aside>
@@ -751,26 +813,9 @@ function App() {
       <main className="main">
         <header className="topbar">
           <div>
-            <p className="eyebrow">CARE COORDINATION PLATFORM</p>
+            <p className="eyebrow">CLINICAL PLATFORM</p>
             <h1>{pageTitle}</h1>
             <p className="muted">{pageDescription}</p>
-          </div>
-
-          <div className="topbar-actions">
-            <span className="staff-chip">
-              {staff.fullName} · {formatStatus(staff.role)}
-            </span>
-
-            {activePage !== 'referrals' &&
-              activePage !== 'staff' && (
-                <button
-                  type="button"
-                  className="primary-btn"
-                  onClick={openCreateForm}
-                >
-                  + Add task
-                </button>
-              )}
           </div>
         </header>
 
@@ -788,16 +833,20 @@ function App() {
                   }`}
                 key={stat.label}
                 onClick={() => {
-                  setActivePage('tasks');
-                  setCardFilter(stat.filter);
-                  setStatusFilter('ALL');
-                  setPriorityFilter('ALL');
+                  if (!isReferralStaff) {
+                    setActivePage('tasks');
+                    setCardFilter(stat.filter);
+                    setStatusFilter('ALL');
+                    setPriorityFilter('ALL');
+                  }
                 }}
               >
-                <span className={`dot ${stat.color}`} />
-                <p className="muted">{stat.label} tasks</p>
+                <div className="stat-card-header">
+                  <span className={`dot ${stat.color}`} />
+                  <p className="muted">{stat.label} tasks</p>
+                </div>
                 <h2>{counts[stat.label]}</h2>
-                <span className="stat-hint">View tasks →</span>
+                {!isReferralStaff && <span className="stat-hint">View tasks →</span>}
               </button>
             ))}
           </section>
@@ -805,7 +854,7 @@ function App() {
 
         {error && (
           <div className="alert error-alert" role="alert">
-            <strong>Something went wrong:</strong> {error}
+            <strong>Action failed:</strong> {error}
             <button
               type="button"
               className="text-btn"
@@ -842,7 +891,7 @@ function App() {
               <div>
                 <h2>Create stakeholder account</h2>
                 <p className="muted">
-                  Register a team member in the shared CareGap system.
+                  Register a team member in the secure CareGap system.
                 </p>
               </div>
 
@@ -852,7 +901,7 @@ function App() {
                 onClick={loadStaffMembers}
                 disabled={staffLoading}
               >
-                {staffLoading ? 'Refreshing…' : '↻ Refresh staff'}
+                <IconRefresh /> {staffLoading ? 'Refreshing…' : 'Refresh staff'}
               </button>
             </div>
 
@@ -943,11 +992,11 @@ function App() {
               </div>
             </form>
 
-            <div className="panel-heading" style={{ marginTop: '2rem' }}>
+            <div className="panel-heading" style={{ marginTop: '2.5rem' }}>
               <div>
                 <h2>Registered stakeholders</h2>
                 <p className="muted">
-                  Staff records returned by the CareGap API.
+                  Active staff members authorized in the system.
                 </p>
               </div>
             </div>
@@ -991,7 +1040,7 @@ function App() {
 
                     {staffMembers.length === 0 && (
                       <tr>
-                        <td colSpan={3} className="empty-state">
+                        <td colSpan={4} className="empty-state">
                           No staff accounts loaded. Use Refresh staff to retry.
                         </td>
                       </tr>
@@ -1000,11 +1049,6 @@ function App() {
                 </table>
               </div>
             )}
-
-            <p className="footnote">
-              Use synthetic data for demonstrations. Never share or reuse
-              passwords between staff accounts.
-            </p>
           </section>
         ) : (
           <>
@@ -1018,7 +1062,7 @@ function App() {
                         : 'Create follow-up task'}
                     </h2>
                     <p className="muted">
-                      Use synthetic patient references for this prototype.
+                      {isScheduler ? 'Update scheduling details for this task.' : 'Manage clinical task information.'}
                     </p>
                   </div>
 
@@ -1035,53 +1079,63 @@ function App() {
                   <div className="form-grid">
                     <label>
                       Patient reference *
-                      <input
-                        name="patientReference"
-                        value={form.patientReference}
-                        onChange={handleChange}
-                        placeholder="e.g. DEMO-003"
-                        maxLength={50}
-                        required
-                      />
+                      {isScheduler ? (
+                        <div className="readonly-field-text">{form.patientReference || '—'}</div>
+                      ) : (
+                        <input
+                          name="patientReference"
+                          value={form.patientReference}
+                          onChange={handleChange}
+                          placeholder="e.g. DEMO-003"
+                          maxLength={50}
+                          required
+                        />
+                      )}
                     </label>
 
                     <label>
                       Task title *
-                      <input
-                        name="taskTitle"
-                        value={form.taskTitle}
-                        onChange={handleChange}
-                        placeholder="e.g. Schedule follow-up"
-                        maxLength={200}
-                        required
-                      />
+                      {isScheduler ? (
+                        <div className="readonly-field-text">{form.taskTitle || '—'}</div>
+                      ) : (
+                        <input
+                          name="taskTitle"
+                          value={form.taskTitle}
+                          onChange={handleChange}
+                          placeholder="e.g. Schedule follow-up"
+                          maxLength={200}
+                          required
+                        />
+                      )}
                     </label>
 
                     <label className="full-width">
-                      Description
+                      Description / Notes
                       <textarea
                         name="description"
                         value={form.description}
                         onChange={handleChange}
-                        placeholder="Add task details…"
+                        placeholder="Add clinical task notes…"
                         rows={3}
                       />
                     </label>
 
-                    <label>
-                      Priority
-                      <select
-                        name="priority"
-                        value={form.priority}
-                        onChange={handleChange}
-                      >
-                        {PRIORITIES.map((priority) => (
-                          <option key={priority} value={priority}>
-                            {priority}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {!isScheduler && (
+                      <label>
+                        Priority
+                        <select
+                          name="priority"
+                          value={form.priority}
+                          onChange={handleChange}
+                        >
+                          {PRIORITIES.map((priority) => (
+                            <option key={priority} value={priority}>
+                              {priority}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
 
                     <label>
                       Status
@@ -1108,15 +1162,17 @@ function App() {
                       />
                     </label>
 
-                    <label className="checkbox-label">
-                      <input
-                        type="checkbox"
-                        name="referralRequired"
-                        checked={form.referralRequired}
-                        onChange={handleChange}
-                      />
-                      Referral required
-                    </label>
+                    {!isScheduler && (
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          name="referralRequired"
+                          checked={form.referralRequired}
+                          onChange={handleChange}
+                        />
+                        Referral required
+                      </label>
+                    )}
                   </div>
 
                   <div className="form-actions">
@@ -1157,19 +1213,33 @@ function App() {
 
                   <p className="muted">
                     {activePage === 'referrals'
-                      ? 'Tasks currently marked as requiring a referral.'
-                      : 'Task data loaded from the CareGap API.'}
+                      ? 'Tasks currently flagged as requiring a specialty referral.'
+                      : 'Active clinical coordination tasks.'}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  onClick={() => loadTasks()}
-                  disabled={loading}
-                >
-                  ↻ Refresh
-                </button>
+                <div className="panel-actions-group">
+                  {canAddTask &&
+                    activePage !== 'referrals' &&
+                    activePage !== 'staff' && (
+                      <button
+                        type="button"
+                        className="primary-btn"
+                        onClick={openCreateForm}
+                      >
+                        <IconPlus /> Add task
+                      </button>
+                    )}
+
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => loadTasks()}
+                    disabled={loading}
+                  >
+                    <IconRefresh /> {loading ? 'Refreshing…' : 'Refresh'}
+                  </button>
+                </div>
               </div>
 
               <div className="filters">
@@ -1224,84 +1294,89 @@ function App() {
                         <th>Status</th>
                         <th>Due date</th>
                         <th>Referral</th>
-                        {activePage !== 'referrals' && <th>Actions</th>}
+                        <th>Actions</th>
                       </tr>
                     </thead>
 
                     <tbody>
-                      {filteredTasks.map((task) => (
-                        <tr key={task.id}>
-                          <td>{task.patientReference}</td>
+                      {filteredTasks.map((task) => {
+                        const canEditTask = !isReferralStaff || task.referralRequired;
+                        return (
+                          <tr key={task.id}>
+                            <td>{task.patientReference}</td>
 
-                          <td>
-                            <strong>{task.taskTitle}</strong>
-                            {task.description && (
-                              <p className="task-description">
-                                {task.description}
-                              </p>
-                            )}
-                          </td>
+                            <td>
+                              <strong>{task.taskTitle}</strong>
+                              {task.description && (
+                                <p className="task-description">
+                                  {task.description}
+                                </p>
+                              )}
+                            </td>
 
-                          <td>
-                            <span
-                              className={`priority ${(task.priority || '').toLowerCase()}`}
-                            >
-                              {task.priority || '—'}
-                            </span>
-                          </td>
+                            <td>
+                              <span
+                                className={`priority ${(task.priority || '').toLowerCase()}`}
+                              >
+                                {task.priority || '—'}
+                              </span>
+                            </td>
 
-                          <td>
-                            <span
-                              className={`status ${(task.status || '')
-                                .toLowerCase()
-                                .replaceAll('_', '-')}`}
-                            >
-                              {formatStatus(task.status)}
-                            </span>
-                          </td>
+                            <td>
+                              <span
+                                className={`status ${(task.status || '')
+                                  .toLowerCase()
+                                  .replaceAll('_', '-')}`}
+                              >
+                                {formatStatus(task.status)}
+                              </span>
+                            </td>
 
-                          <td>{formatDate(task.dueDate)}</td>
+                            <td>{formatDate(task.dueDate)}</td>
 
-                          <td>
-                            <span
-                              className={
-                                task.referralRequired
-                                  ? 'referral-yes'
-                                  : 'referral-no'
-                              }
-                            >
-                              {task.referralRequired ? 'Required' : 'No'}
-                            </span>
-                          </td>
+                            <td>
+                              <span
+                                className={
+                                  task.referralRequired
+                                    ? 'referral-yes'
+                                    : 'referral-no'
+                                }
+                              >
+                                {task.referralRequired ? 'Required' : 'No'}
+                              </span>
+                            </td>
 
-                          {activePage !== 'referrals' && (
                             <td>
                               <div className="action-buttons">
-                                <button
-                                  type="button"
-                                  className="small-btn"
-                                  onClick={() => openEditForm(task)}
-                                >
-                                  Edit
-                                </button>
+                                {canEditTask && (
+                                  <button
+                                    type="button"
+                                    className="small-btn"
+                                    onClick={() => openEditForm(task)}
+                                  >
+                                    {isReferralStaff ? 'Update Referral' : 'Edit'}
+                                  </button>
+                                )}
 
-                                <button
-                                  type="button"
-                                  className="small-btn danger-btn"
-                                  onClick={() => handleDeleteTask(task)}
-                                >
-                                  Delete
-                                </button>
+                                {canDeleteTask && (
+                                  <button
+                                    type="button"
+                                    className="small-btn danger-btn"
+                                    onClick={() => handleDeleteTask(task)}
+                                  >
+                                    Delete
+                                  </button>
+                                )}
                               </div>
                             </td>
-                          )}
-                        </tr>
-                      ))}
+                          </tr>
+                        );
+                      })}
 
                       {filteredTasks.length === 0 && (
                         <tr>
                           <td
-                            colSpan={activePage === 'referrals' ? 6 : 7}
+                            colSpan={7}
                             className="empty-state"
                           >
                             {activePage === 'referrals'
@@ -1317,9 +1392,6 @@ function App() {
                 </div>
               )}
 
-              <p className="footnote">
-                CareGap prototype · React + Spring Boot + PostgreSQL
-              </p>
             </section>
           </>
         )}

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,15 +16,28 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.caregap.model.StaffUser;
+import com.caregap.repository.StaffUserRepository;
 
 @RestController
 @RequestMapping("/api/tasks")
 public class CareTaskController {
 
     private final CareTaskRepository repository;
+    private final StaffUserRepository staffUserRepository;
 
-    public CareTaskController(CareTaskRepository repository) {
+    public CareTaskController(CareTaskRepository repository, StaffUserRepository staffUserRepository) {
         this.repository = repository;
+        this.staffUserRepository = staffUserRepository;
+    }
+
+    private String getCurrentRole(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return "";
+        }
+        String email = (String) authentication.getPrincipal();
+        StaffUser user = staffUserRepository.findByEmail(email).orElse(null);
+        return user != null ? user.getRole() : "";
     }
 
     @GetMapping
@@ -33,7 +47,12 @@ public class CareTaskController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CareTask createTask(@RequestBody Map<String, Object> body) {
+    public CareTask createTask(@RequestBody Map<String, Object> body, Authentication authentication) {
+        String role = getCurrentRole(authentication);
+        if (!"ADMIN".equals(role) && !"DOCTOR".equals(role) && !"COORDINATOR".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+
         String patientReference
                 = body.get("patientReference") instanceof String value
                 ? value.trim() : "";
@@ -100,22 +119,66 @@ public class CareTaskController {
     @PutMapping("/{id}")
     public CareTask updateTask(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body,
+            Authentication authentication) {
 
-        if (repository.findById(id) == null) {
+        CareTask existingTask = repository.findById(id);
+        if (existingTask == null) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Task not found with ID: " + id
             );
         }
 
-        String patientReference
-                = body.get("patientReference") instanceof String value
-                ? value.trim() : "";
+        String role = getCurrentRole(authentication);
 
-        String taskTitle
-                = body.get("taskTitle") instanceof String value
-                ? value.trim() : "";
+        if ("REFERRAL_STAFF".equals(role)) {
+            if (!existingTask.isReferralRequired()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Referral staff can only update tasks where referralRequired is true");
+            }
+        } else if ("SCHEDULER".equals(role)) {
+            // Scheduler can update status, dueDate, and notes (description). Only reject if priority, referralRequired, patientReference, or taskTitle actually differ from existing.
+            if (body.containsKey("priority")) {
+                Object p = body.get("priority");
+                String newPriority = p instanceof String val ? val.toUpperCase() : "MEDIUM";
+                if (!newPriority.equals(existingTask.getPriority())) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify task priority");
+                }
+            }
+            if (body.containsKey("referralRequired")) {
+                Object r = body.get("referralRequired");
+                boolean newRef = r instanceof Boolean val ? val : false;
+                if (newRef != existingTask.isReferralRequired()) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify referral status");
+                }
+            }
+            if (body.containsKey("patientReference")) {
+                Object pr = body.get("patientReference");
+                String newPr = pr instanceof String val ? val.trim() : "";
+                if (!newPr.equals(existingTask.getPatientReference())) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify patient reference");
+                }
+            }
+            if (body.containsKey("taskTitle")) {
+                Object tt = body.get("taskTitle");
+                String newTt = tt instanceof String val ? val.trim() : "";
+                if (!newTt.equals(existingTask.getTaskTitle())) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify task title");
+                }
+            }
+        } else if (!"ADMIN".equals(role) && !"DOCTOR".equals(role) && !"COORDINATOR".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+
+        String patientReference = existingTask.getPatientReference();
+        if (body.containsKey("patientReference") && body.get("patientReference") instanceof String value) {
+            patientReference = value.trim();
+        }
+
+        String taskTitle = existingTask.getTaskTitle();
+        if (body.containsKey("taskTitle") && body.get("taskTitle") instanceof String value) {
+            taskTitle = value.trim();
+        }
 
         if (patientReference.isBlank() || taskTitle.isBlank()) {
             throw new ResponseStatusException(
@@ -128,44 +191,64 @@ public class CareTaskController {
         task.setPatientReference(patientReference);
         task.setTaskTitle(taskTitle);
 
-        Object description = body.get("description");
-        if (description instanceof String value) {
-            task.setDescription(value);
+        if (body.containsKey("description")) {
+            Object description = body.get("description");
+            task.setDescription(description instanceof String value ? value : null);
+        } else {
+            task.setDescription(existingTask.getDescription());
         }
 
-        Object priority = body.get("priority");
-        if (priority instanceof String value) {
-            task.setPriority(value.toUpperCase());
+        if (body.containsKey("priority")) {
+            Object priority = body.get("priority");
+            task.setPriority(priority instanceof String value ? value.toUpperCase() : existingTask.getPriority());
+        } else {
+            task.setPriority(existingTask.getPriority());
         }
 
-        Object status = body.get("status");
-        if (status instanceof String value) {
-            task.setStatus(value.toUpperCase());
+        if (body.containsKey("status")) {
+            Object status = body.get("status");
+            task.setStatus(status instanceof String value ? value.toUpperCase() : existingTask.getStatus());
+        } else {
+            task.setStatus(existingTask.getStatus());
         }
 
-        Object dueDate = body.get("dueDate");
-        if (dueDate instanceof String value && !value.isBlank()) {
-            try {
-                task.setDueDate(java.time.LocalDate.parse(value));
-            } catch (java.time.format.DateTimeParseException ex) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "dueDate must use YYYY-MM-DD format"
-                );
+        if (body.containsKey("dueDate")) {
+            Object dueDate = body.get("dueDate");
+            if (dueDate instanceof String value && !value.isBlank()) {
+                try {
+                    task.setDueDate(java.time.LocalDate.parse(value));
+                } catch (java.time.format.DateTimeParseException ex) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST,
+                            "dueDate must use YYYY-MM-DD format"
+                    );
+                }
+            } else {
+                task.setDueDate(null);
             }
+        } else {
+            task.setDueDate(existingTask.getDueDate());
         }
 
-        Object referralRequired = body.get("referralRequired");
-        if (referralRequired instanceof Boolean value) {
-            task.setReferralRequired(value);
+        if (body.containsKey("referralRequired")) {
+            Object referralRequired = body.get("referralRequired");
+            task.setReferralRequired(referralRequired instanceof Boolean value ? value : existingTask.isReferralRequired());
+        } else {
+            task.setReferralRequired(existingTask.isReferralRequired());
         }
 
         CareTask updatedTask = repository.update(id, task);
 
         return updatedTask;
     }
+
     @DeleteMapping("/{id}")
-    public Map<String, String> deleteTask(@PathVariable Long id) {
+    public Map<String, String> deleteTask(@PathVariable Long id, Authentication authentication) {
+        String role = getCurrentRole(authentication);
+        if (!"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only administrators can delete tasks");
+        }
+
         boolean deleted = repository.delete(id);
 
         if (!deleted) {

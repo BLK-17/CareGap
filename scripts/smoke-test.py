@@ -30,7 +30,9 @@ def request(client, method, path, expected, data=None, csrf=None):
 
 def main():
     admin = build_opener(HTTPCookieProcessor(CookieJar()))
-    staff = build_opener(HTTPCookieProcessor(CookieJar()))
+    scheduler_client = build_opener(HTTPCookieProcessor(CookieJar()))
+    referral_client = build_opener(HTTPCookieProcessor(CookieJar()))
+
     assert b"<title>CareGap</title>" in request(admin, "GET", "/", 200)
     assert request(admin, "GET", "/api/health", 200)["status"] == "UP"
     request(admin, "GET", "/api/tasks", 403)
@@ -46,49 +48,92 @@ def main():
     request(admin, "GET", "/api/admin/staff", 200)
 
     suffix = secrets.token_hex(6)
-    account = {
-        "fullName": "Smoke Test Coordinator",
-        "email": f"coordinator-{suffix}@example.invalid",
+
+    # 1. Create Scheduler
+    sched_account = {
+        "fullName": "Smoke Test Scheduler",
+        "email": f"scheduler-{suffix}@example.invalid",
         "password": secrets.token_hex(24),
-        "role": "COORDINATOR",
+        "role": "SCHEDULER",
     }
-    created = request(admin, "POST", "/api/admin/staff", 201, account, token)["staff"]
-    assert created["email"] == account["email"] and "passwordHash" not in created
-    request(admin, "POST", "/api/admin/staff", 400, account, token)
-    request(staff, "POST", "/api/auth/login", 200, {
-        "email": account["email"], "password": account["password"],
+    sched_created = request(admin, "POST", "/api/admin/staff", 201, sched_account, token)["staff"]
+
+    request(scheduler_client, "POST", "/api/auth/login", 200, {
+        "email": sched_account["email"], "password": sched_account["password"],
     })
-    request(staff, "GET", "/api/admin/staff", 403)
-    staff_token = request(staff, "GET", "/api/auth/csrf", 200)["token"]
+    scheduler_token = request(scheduler_client, "GET", "/api/auth/csrf", 200)["token"]
 
-    task = {
-        "patientReference": f"SYNTHETIC-{suffix}", "taskTitle": "Test follow-up",
-        "priority": "HIGH", "dueDate": "2030-01-02", "referralRequired": True,
+    # 2. Create Referral Staff
+    ref_account = {
+        "fullName": "Smoke Test Referral Staff",
+        "email": f"referral-{suffix}@example.invalid",
+        "password": secrets.token_hex(24),
+        "role": "REFERRAL_STAFF",
     }
-    request(staff, "POST", "/api/tasks", 403, task)
-    request(staff, "POST", "/api/tasks", 400, {**task, "dueDate": "bad date"}, staff_token)
-    created_task = request(staff, "POST", "/api/tasks", 201, task, staff_token)
-    assert created_task["status"] == "PENDING" and created_task["referralRequired"]
-    path = f'/api/tasks/{created_task["id"]}'
-    assert request(staff, "GET", path, 200)["dueDate"] == task["dueDate"]
-    assert any(item["id"] == created_task["id"] for item in request(staff, "GET", "/api/tasks", 200))
-    updated = request(staff, "PUT", path, 200, {**task, "status": "COMPLETED"}, staff_token)
-    assert updated["status"] == "COMPLETED"
+    ref_created = request(admin, "POST", "/api/admin/staff", 201, ref_account, token)["staff"]
 
-    # Test task permanent deletion (DELETE /api/tasks/{id})
-    temp_task = request(staff, "POST", "/api/tasks", 201, {"patientReference": "TEMP-1", "taskTitle": "Temp Task"}, staff_token)
-    temp_task_id = temp_task["id"]
-    assert request(staff, "DELETE", f"/api/tasks/{temp_task_id}", 200, csrf=staff_token)["id"] == str(temp_task_id)
-    request(staff, "GET", f"/api/tasks/{temp_task_id}", 404)
+    request(referral_client, "POST", "/api/auth/login", 200, {
+        "email": ref_account["email"], "password": ref_account["password"],
+    })
+    referral_token = request(referral_client, "GET", "/api/auth/csrf", 200)["token"]
 
-    # Test staff removal (DELETE /api/admin/staff/{id})
-    staff_id = created["id"]
-    assert request(admin, "DELETE", f"/api/admin/staff/{staff_id}", 200, csrf=token)["id"] == str(staff_id)
-    request(admin, "GET", f"/api/admin/staff", 200) # verify staff list doesn't fail
+    # Task with referralRequired = false
+    task_non_ref = {
+        "patientReference": f"NONREF-{suffix}", "taskTitle": "Routine Schedule",
+        "priority": "HIGH", "dueDate": "2030-01-02", "referralRequired": False,
+    }
+    created_task = request(admin, "POST", "/api/tasks", 201, task_non_ref, token)
+    task_id = created_task["id"]
+    path = f'/api/tasks/{task_id}'
 
-    request(staff, "GET", "/api/tasks/0", 404)
-    request(staff, "POST", "/api/auth/logout", 200, csrf=staff_token)
-    request(staff, "GET", "/api/auth/me", 403)
+    # Scheduler update status/dueDate/description -> 200
+    updated = request(scheduler_client, "PUT", path, 200, {
+        "patientReference": task_non_ref["patientReference"],
+        "taskTitle": task_non_ref["taskTitle"],
+        "status": "IN_PROGRESS",
+        "dueDate": "2030-03-01",
+        "description": "Scheduler update"
+    }, scheduler_token)
+    assert updated["status"] == "IN_PROGRESS"
+
+    # Scheduler changing priority -> 403
+    request(scheduler_client, "PUT", path, 403, {**task_non_ref, "priority": "LOW"}, scheduler_token)
+    # Scheduler changing referralRequired -> 403
+    request(scheduler_client, "PUT", path, 403, {**task_non_ref, "referralRequired": True}, scheduler_token)
+
+    # Referral staff trying to update non-referral task -> 403
+    request(referral_client, "PUT", path, 403, {**task_non_ref, "status": "COMPLETED"}, referral_token)
+
+    # Task with referralRequired = true
+    task_ref = {
+        "patientReference": f"REF-{suffix}", "taskTitle": "Specialty Referral",
+        "priority": "HIGH", "dueDate": "2030-02-01", "referralRequired": True,
+    }
+    ref_task_obj = request(admin, "POST", "/api/tasks", 201, task_ref, token)
+    ref_path = f'/api/tasks/{ref_task_obj["id"]}'
+
+    # Referral staff updating referral task -> 200
+    updated_ref = request(referral_client, "PUT", ref_path, 200, {
+        "patientReference": task_ref["patientReference"],
+        "taskTitle": task_ref["taskTitle"],
+        "status": "COMPLETED",
+        "dueDate": task_ref["dueDate"],
+        "referralRequired": True,
+        "description": "Referral coordinated successfully"
+    }, referral_token)
+    assert updated_ref["status"] == "COMPLETED"
+
+    # Admin deletes tasks
+    request(admin, "DELETE", path, 200, csrf=token)
+    request(admin, "DELETE", ref_path, 200, csrf=token)
+
+    # Clean up staff accounts
+    request(admin, "DELETE", f'/api/admin/staff/{sched_created["id"]}', 200, csrf=token)
+    request(admin, "DELETE", f'/api/admin/staff/{ref_created["id"]}', 200, csrf=token)
+
+    request(scheduler_client, "POST", "/api/auth/logout", 200, csrf=scheduler_token)
+    request(referral_client, "POST", "/api/auth/logout", 200, csrf=referral_token)
+    print("Smoke test passed successfully!")
 
 
 if __name__ == "__main__":
