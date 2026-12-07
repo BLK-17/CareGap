@@ -1,4 +1,4 @@
-
+@'
 -- CareGap: staff account table
 -- Safe to run when the table already exists.
 
@@ -37,12 +37,7 @@ CREATE TABLE IF NOT EXISTS care_tasks (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-<<<<<<< HEAD
-
 ALTER TABLE care_tasks ADD COLUMN IF NOT EXISTS new_column_name TEXT;
-
-
-=======
->>>>>>> 72920c0 (Add doctor assignment to care tasks and staff doctors endpoint)
 ALTER TABLE care_tasks
 ADD COLUMN IF NOT EXISTS assigned_doctor_id BIGINT REFERENCES staff_users(id) ON DELETE SET NULL;
+'@ | Set-Content -Path .\src\main\resources\schema.sql -Encoding UTF8
