@@ -4,6 +4,7 @@ import Login from './Login.jsx';
 
 const API_URL = '/api/tasks';
 const STAFF_API_URL = '/api/admin/staff';
+const DOCTORS_API_URL = '/api/staff/doctors';
 
 async function getCsrfToken() {
   const response = await fetch('/api/auth/csrf', {
@@ -26,6 +27,7 @@ const EMPTY_FORM = {
   status: 'PENDING',
   dueDate: '',
   referralRequired: false,
+  assignedDoctorId: '',
 };
 
 const EMPTY_STAFF_FORM = {
@@ -130,6 +132,7 @@ function App() {
 
   // Task data and request states
   const [tasks, setTasks] = useState([]);
+  const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -200,6 +203,24 @@ function App() {
     }
   }, []);
 
+  // Load active doctors for task assignment.
+  const loadDoctors = useCallback(async () => {
+    try {
+      const response = await fetch(DOCTORS_API_URL, {
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        return;
+      }
+
+      const data = await response.json();
+      setDoctors(Array.isArray(data) ? data : []);
+    } catch {
+      // Ignore transient errors so task operations stay unaffected
+    }
+  }, []);
+
   // Load staff records (Admin only).
   const loadStaffMembers = useCallback(async () => {
     setStaffLoading(true);
@@ -248,18 +269,20 @@ function App() {
     checkSession();
   }, []);
 
-  // Load tasks after authentication.
+  // Load tasks and doctors after authentication.
   useEffect(() => {
     if (staff) {
       if (staff.role === 'REFERRAL_STAFF' && activePage === 'tasks') {
         setActivePage('dashboard');
       }
       loadTasks();
+      loadDoctors();
     } else if (!authChecking) {
       setTasks([]);
+      setDoctors([]);
       setLoading(false);
     }
-  }, [staff, authChecking, loadTasks, activePage]);
+  }, [staff, authChecking, loadTasks, loadDoctors, activePage]);
 
   // Load staff records when an administrator opens staff management.
   useEffect(() => {
@@ -473,6 +496,7 @@ function App() {
       );
 
       await loadStaffMembers();
+      await loadDoctors();
     } catch (err) {
       setError(err.message || 'Unable to create staff account.');
     } finally {
@@ -497,6 +521,7 @@ function App() {
   function openCreateForm() {
     setEditingId(null);
     setForm({ ...EMPTY_FORM });
+    loadDoctors();
     setError('');
     setNotice('');
     setFormOpen(true);
@@ -518,8 +543,13 @@ function App() {
       status: task.status || 'PENDING',
       dueDate: task.dueDate || '',
       referralRequired: Boolean(task.referralRequired),
+      assignedDoctorId:
+        task.assignedDoctorId !== null && task.assignedDoctorId !== undefined
+          ? String(task.assignedDoctorId)
+          : '',
     });
 
+    loadDoctors();
     setError('');
     setNotice('');
     setFormOpen(true);
@@ -547,6 +577,9 @@ function App() {
     setError('');
     setNotice('');
 
+    const assignedDoctorId =
+      form.assignedDoctorId === '' ? null : Number(form.assignedDoctorId);
+
     const payload = editingId !== null && staff?.role === 'SCHEDULER'
       ? {
           status: form.status,
@@ -559,6 +592,7 @@ function App() {
           taskTitle: form.taskTitle.trim(),
           description: form.description.trim(),
           dueDate: form.dueDate || null,
+          assignedDoctorId,
         };
 
     try {
@@ -664,6 +698,7 @@ function App() {
       const data = await response.json().catch(() => ({}));
       setNotice(data.message || 'Staff account removed successfully.');
       await loadStaffMembers();
+      await loadDoctors();
     } catch (err) {
       setError(err.message || 'Unable to remove staff account.');
     }
@@ -692,6 +727,7 @@ function App() {
 
       setStaff(null);
       setTasks([]);
+      setDoctors([]);
       setStaffMembers([]);
       setFormOpen(false);
       setActivePage('dashboard');
@@ -727,6 +763,10 @@ function App() {
   const isReferralStaff = staff.role === 'REFERRAL_STAFF';
   const canAddTask = ['ADMIN', 'DOCTOR', 'COORDINATOR'].includes(staff.role);
   const canDeleteTask = isAdmin;
+
+  const doctorNameById = new Map(
+    doctors.map((doc) => [String(doc.id), doc.fullName])
+  );
 
   const pageTitle = {
     dashboard: 'Dashboard',
@@ -1109,6 +1149,28 @@ function App() {
                       )}
                     </label>
 
+                    <label>
+                      Assigned doctor
+                      {isScheduler ? (
+                        <div className="readonly-field-text">
+                          {doctorNameById.get(String(form.assignedDoctorId)) || 'Unassigned'}
+                        </div>
+                      ) : (
+                        <select
+                          name="assignedDoctorId"
+                          value={form.assignedDoctorId}
+                          onChange={handleChange}
+                        >
+                          <option value="">Unassigned</option>
+                          {doctors.map((doc) => (
+                            <option key={doc.id} value={String(doc.id)}>
+                              {doc.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </label>
+
                     <label className="full-width">
                       Description / Notes
                       <textarea
@@ -1205,56 +1267,50 @@ function App() {
                 <div>
                   <h2>
                     {activePage === 'referrals'
-                      ? 'Referral-required tasks'
-                      : activePage === 'dashboard'
-                        ? 'Follow-up overview'
-                        : 'Manage follow-up tasks'}
+                      ? 'Referral queue'
+                      : activePage === 'tasks'
+                        ? 'All follow-up tasks'
+                        : 'Recent follow-up tasks'}
                   </h2>
-
                   <p className="muted">
-                    {activePage === 'referrals'
-                      ? 'Tasks currently flagged as requiring a specialty referral.'
-                      : 'Active clinical coordination tasks.'}
+                    {filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'} shown
                   </p>
                 </div>
 
-                <div className="panel-actions-group">
-                  {canAddTask &&
-                    activePage !== 'referrals' &&
-                    activePage !== 'staff' && (
-                      <button
-                        type="button"
-                        className="primary-btn"
-                        onClick={openCreateForm}
-                      >
-                        <IconPlus /> Add task
-                      </button>
-                    )}
-
+                <div className="toolbar-actions">
                   <button
                     type="button"
                     className="secondary-btn"
-                    onClick={() => loadTasks()}
+                    onClick={() => loadTasks(true)}
                     disabled={loading}
                   >
                     <IconRefresh /> {loading ? 'Refreshing…' : 'Refresh'}
                   </button>
+
+                  {canAddTask && activePage !== 'referrals' && (
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={openCreateForm}
+                    >
+                      <IconPlus /> Add task
+                    </button>
+                  )}
                 </div>
               </div>
 
               <div className="filters">
                 <input
-                  className="search-input"
                   type="search"
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search patient or task…"
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by patient ID, task title, or notes…"
                   aria-label="Search tasks"
                 />
 
                 <select
                   value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value)}
+                  onChange={(e) => setStatusFilter(e.target.value)}
                   aria-label="Filter by status"
                 >
                   <option value="ALL">All statuses</option>
@@ -1267,7 +1323,7 @@ function App() {
 
                 <select
                   value={priorityFilter}
-                  onChange={(event) => setPriorityFilter(event.target.value)}
+                  onChange={(e) => setPriorityFilter(e.target.value)}
                   aria-label="Filter by priority"
                 >
                   <option value="ALL">All priorities</option>
@@ -1279,17 +1335,16 @@ function App() {
                 </select>
               </div>
 
-              {loading && (
-                <p className="empty-state">Loading tasks from the server…</p>
-              )}
-
-              {!loading && !error && (
+              {loading ? (
+                <p className="empty-state">Loading follow-up tasks…</p>
+              ) : (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>Patient reference</th>
+                        <th>Patient</th>
                         <th>Task</th>
+                        <th>Doctor</th>
                         <th>Priority</th>
                         <th>Status</th>
                         <th>Due date</th>
@@ -1297,77 +1352,60 @@ function App() {
                         <th>Actions</th>
                       </tr>
                     </thead>
-
                     <tbody>
                       {filteredTasks.map((task) => {
                         const canEditTask = !isReferralStaff || task.referralRequired;
+                        const assignedDoctorName =
+                          task.assignedDoctorId !== null && task.assignedDoctorId !== undefined
+                            ? doctorNameById.get(String(task.assignedDoctorId)) || `Doctor #${task.assignedDoctorId}`
+                            : '—';
+
                         return (
                           <tr key={task.id}>
-                            <td>{task.patientReference}</td>
-
+                            <td><strong>{task.patientReference}</strong></td>
                             <td>
-                              <strong>{task.taskTitle}</strong>
-                              {task.description && (
-                                <p className="task-description">
-                                  {task.description}
-                                </p>
-                              )}
+                              <div className="task-title-cell">
+                                <strong>{task.taskTitle}</strong>
+                                {task.description && (
+                                  <span className="muted task-subtext">{task.description}</span>
+                                )}
+                              </div>
                             </td>
-
+                            <td>{assignedDoctorName}</td>
                             <td>
-                              <span
-                                className={`priority ${(task.priority || '').toLowerCase()}`}
-                              >
-                                {task.priority || '—'}
+                              <span className={`priority ${(task.priority || 'MEDIUM').toLowerCase()}`}>
+                                {task.priority || 'MEDIUM'}
                               </span>
                             </td>
-
                             <td>
-                              <span
-                                className={`status ${(task.status || '')
-                                  .toLowerCase()
-                                  .replaceAll('_', '-')}`}
-                              >
+                              <span className={`status ${(task.status || 'PENDING').toLowerCase().replaceAll('_', '-')}`}>
                                 {formatStatus(task.status)}
                               </span>
                             </td>
-
                             <td>{formatDate(task.dueDate)}</td>
-
                             <td>
-                              <span
-                                className={
-                                  task.referralRequired
-                                    ? 'referral-yes'
-                                    : 'referral-no'
-                                }
-                              >
-                                {task.referralRequired ? 'Required' : 'No'}
-                              </span>
+                              {task.referralRequired ? 'Required' : 'No'}
                             </td>
+                            <td className="actions-cell">
+                              {canEditTask && (
+                                <button
+                                  type="button"
+                                  className="small-btn"
+                                  onClick={() => openEditForm(task)}
+                                >
+                                  Edit
+                                </button>
+                              )}
 
-                            <td>
-                              <div className="action-buttons">
-                                {canEditTask && (
-                                  <button
-                                    type="button"
-                                    className="small-btn"
-                                    onClick={() => openEditForm(task)}
-                                  >
-                                    {isReferralStaff ? 'Update Referral' : 'Edit'}
-                                  </button>
-                                )}
-
-                                {canDeleteTask && (
-                                  <button
-                                    type="button"
-                                    className="small-btn danger-btn"
-                                    onClick={() => handleDeleteTask(task)}
-                                  >
-                                    Delete
-                                  </button>
-                                )}
-                              </div>
+                              {canDeleteTask && (
+                                <button
+                                  type="button"
+                                  className="small-btn danger-btn"
+                                  onClick={() => handleDeleteTask(task)}
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1375,15 +1413,8 @@ function App() {
 
                       {filteredTasks.length === 0 && (
                         <tr>
-                          <td
-                            colSpan={7}
-                            className="empty-state"
-                          >
-                            {activePage === 'referrals'
-                              ? 'No referral-required tasks match these filters.'
-                              : tasks.length === 0
-                                ? 'No tasks yet. Create your first follow-up task.'
-                                : 'No tasks match these search filters.'}
+                          <td colSpan={8} className="empty-state">
+                            No follow-up tasks match the current filters.
                           </td>
                         </tr>
                       )}
@@ -1391,7 +1422,6 @@ function App() {
                   </table>
                 </div>
               )}
-
             </section>
           </>
         )}
