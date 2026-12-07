@@ -1,4 +1,3 @@
-
 package com.caregap;
 
 import java.time.LocalDate;
@@ -14,6 +13,8 @@ public class CareTask {
     private String status;
     private LocalDate dueDate;
     private boolean referralRequired;
+    private Long assignedDoctorId;
+    private String assignedDoctorName;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
@@ -82,6 +83,22 @@ public class CareTask {
 
     public void setReferralRequired(boolean referralRequired) {
         this.referralRequired = referralRequired;
+    }
+
+    public Long getAssignedDoctorId() {
+        return assignedDoctorId;
+    }
+
+    public void setAssignedDoctorId(Long assignedDoctorId) {
+        this.assignedDoctorId = assignedDoctorId;
+    }
+
+    public String getAssignedDoctorName() {
+        return assignedDoctorName;
+    }
+
+    public void setAssignedDoctorName(String assignedDoctorName) {
+        this.assignedDoctorName = assignedDoctorName;
     }
 
     public OffsetDateTime getCreatedAt() {

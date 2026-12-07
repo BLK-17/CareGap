@@ -2,6 +2,7 @@ package com.caregap;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -38,6 +39,29 @@ public class CareTaskController {
         String email = (String) authentication.getPrincipal();
         StaffUser user = staffUserRepository.findByEmail(email).orElse(null);
         return user != null ? user.getRole() : "";
+    }
+
+    private Long validateAndGetDoctorId(Object doctorIdObj) {
+        if (doctorIdObj == null) {
+            return null;
+        }
+        Long doctorId = null;
+        if (doctorIdObj instanceof Number num) {
+            doctorId = num.longValue();
+        } else if (doctorIdObj instanceof String str && !str.isBlank()) {
+            try {
+                doctorId = Long.parseLong(str.trim());
+            } catch (NumberFormatException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid assignedDoctorId format");
+            }
+        }
+        if (doctorId != null) {
+            Optional<StaffUser> doctorOpt = staffUserRepository.findById(doctorId);
+            if (doctorOpt.isEmpty() || !doctorOpt.get().isActive() || !"DOCTOR".equalsIgnoreCase(doctorOpt.get().getRole())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assigned doctor must be an active user with role DOCTOR");
+            }
+        }
+        return doctorId;
     }
 
     @GetMapping
@@ -99,6 +123,8 @@ public class CareTaskController {
             task.setReferralRequired(value);
         }
 
+        task.setAssignedDoctorId(validateAndGetDoctorId(body.get("assignedDoctorId")));
+
         return repository.save(task);
     }
 
@@ -137,7 +163,6 @@ public class CareTaskController {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Referral staff can only update tasks where referralRequired is true");
             }
         } else if ("SCHEDULER".equals(role)) {
-            // Scheduler can update status, dueDate, and notes (description). Only reject if priority, referralRequired, patientReference, or taskTitle actually differ from existing.
             if (body.containsKey("priority")) {
                 Object p = body.get("priority");
                 String newPriority = p instanceof String val ? val.toUpperCase() : "MEDIUM";
@@ -164,6 +189,13 @@ public class CareTaskController {
                 String newTt = tt instanceof String val ? val.trim() : "";
                 if (!newTt.equals(existingTask.getTaskTitle())) {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify task title");
+                }
+            }
+            if (body.containsKey("assignedDoctorId")) {
+                Long newDoc = validateAndGetDoctorId(body.get("assignedDoctorId"));
+                Long oldDoc = existingTask.getAssignedDoctorId();
+                if ((newDoc == null && oldDoc != null) || (newDoc != null && !newDoc.equals(oldDoc))) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Scheduler cannot modify assigned doctor");
                 }
             }
         } else if (!"ADMIN".equals(role) && !"DOCTOR".equals(role) && !"COORDINATOR".equals(role)) {
@@ -235,6 +267,12 @@ public class CareTaskController {
             task.setReferralRequired(referralRequired instanceof Boolean value ? value : existingTask.isReferralRequired());
         } else {
             task.setReferralRequired(existingTask.isReferralRequired());
+        }
+
+        if (body.containsKey("assignedDoctorId")) {
+            task.setAssignedDoctorId(validateAndGetDoctorId(body.get("assignedDoctorId")));
+        } else {
+            task.setAssignedDoctorId(existingTask.getAssignedDoctorId());
         }
 
         CareTask updatedTask = repository.update(id, task);

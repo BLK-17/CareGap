@@ -35,6 +35,12 @@ public class CareTaskRepository {
 
         task.setReferralRequired(rs.getBoolean("referral_required"));
 
+        long docId = rs.getLong("assigned_doctor_id");
+        if (!rs.wasNull()) {
+            task.setAssignedDoctorId(docId);
+            task.setAssignedDoctorName(rs.getString("assigned_doctor_name"));
+        }
+
         Timestamp createdAt = rs.getTimestamp("created_at");
         if (createdAt != null) {
             task.setCreatedAt(
@@ -53,7 +59,12 @@ public class CareTaskRepository {
     };
 
     public List<CareTask> findAll() {
-        String sql = "SELECT * FROM care_tasks ORDER BY id";
+        String sql = """
+            SELECT t.*, u.full_name AS assigned_doctor_name
+            FROM care_tasks t
+            LEFT JOIN staff_users u ON t.assigned_doctor_id = u.id
+            ORDER BY t.id
+            """;
         return jdbcTemplate.query(sql, rowMapper);
     }
 
@@ -61,14 +72,14 @@ public class CareTaskRepository {
         String sql = """
             INSERT INTO care_tasks
                 (patient_reference, task_title, description,
-                priority, status, due_date, referral_required)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            RETURNING *
+                priority, status, due_date, referral_required, assigned_doctor_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
             """;
 
-        return jdbcTemplate.queryForObject(
+        Long newId = jdbcTemplate.queryForObject(
                 sql,
-                rowMapper,
+                Long.class,
                 task.getPatientReference(),
                 task.getTaskTitle(),
                 task.getDescription(),
@@ -77,13 +88,22 @@ public class CareTaskRepository {
                 task.getDueDate() == null
                 ? null
                 : Date.valueOf(task.getDueDate()),
-                task.isReferralRequired()
+                task.isReferralRequired(),
+                task.getAssignedDoctorId()
         );
+
+        return findById(newId);
     }
 
     public CareTask findById(Long id) {
+        String sql = """
+            SELECT t.*, u.full_name AS assigned_doctor_name
+            FROM care_tasks t
+            LEFT JOIN staff_users u ON t.assigned_doctor_id = u.id
+            WHERE t.id = ?
+            """;
         return jdbcTemplate.query(
-                "SELECT * FROM care_tasks WHERE id = ?",
+                sql,
                 rowMapper,
                 id
         ).stream().findFirst().orElse(null);
@@ -99,14 +119,14 @@ public class CareTaskRepository {
             status = ?,
             due_date = ?,
             referral_required = ?,
+            assigned_doctor_id = ?,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-        RETURNING *
+        RETURNING id
         """;
 
-        return jdbcTemplate.query(
+        jdbcTemplate.update(
                 sql,
-                rowMapper,
                 task.getPatientReference(),
                 task.getTaskTitle(),
                 task.getDescription(),
@@ -116,8 +136,11 @@ public class CareTaskRepository {
                 ? null
                 : java.sql.Date.valueOf(task.getDueDate()),
                 task.isReferralRequired(),
+                task.getAssignedDoctorId(),
                 id
-        ).stream().findFirst().orElse(null);
+        );
+
+        return findById(id);
     }
 
     public CareTask cancel(Long id) {
@@ -126,14 +149,11 @@ public class CareTaskRepository {
         SET status = 'CANCELLED',
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-        RETURNING *
+        RETURNING id
         """;
 
-        return jdbcTemplate.query(
-                sql,
-                rowMapper,
-                id
-        ).stream().findFirst().orElse(null);
+        jdbcTemplate.update(sql, id);
+        return findById(id);
     }
 
     public boolean delete(Long id) {
