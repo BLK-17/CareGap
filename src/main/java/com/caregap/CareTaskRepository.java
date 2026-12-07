@@ -1,4 +1,4 @@
-﻿package com.caregap;
+package com.caregap;
 
 import java.sql.Date;
 import java.sql.Timestamp;
