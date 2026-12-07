@@ -38,3 +38,7 @@ CREATE TABLE IF NOT EXISTS care_tasks (
 
 
 ALTER TABLE care_tasks ADD COLUMN IF NOT EXISTS new_column_name TEXT;
+
+
+ALTER TABLE care_tasks
+ADD COLUMN IF NOT EXISTS assigned_doctor_id BIGINT REFERENCES staff_users(id) ON DELETE SET NULL;
