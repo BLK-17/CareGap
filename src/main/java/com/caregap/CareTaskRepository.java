@@ -1,4 +1,4 @@
-package com.caregap;
+﻿package com.caregap;
 
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -122,7 +122,6 @@ public class CareTaskRepository {
             assigned_doctor_id = ?,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-        RETURNING id
         """;
 
         jdbcTemplate.update(
@@ -149,7 +148,6 @@ public class CareTaskRepository {
         SET status = 'CANCELLED',
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-        RETURNING id
         """;
 
         jdbcTemplate.update(sql, id);
